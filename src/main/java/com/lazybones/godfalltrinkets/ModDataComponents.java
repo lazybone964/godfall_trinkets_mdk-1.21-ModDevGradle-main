@@ -39,6 +39,13 @@ public final class ModDataComponents {
                     .networkSynchronized(ByteBufCodecs.VAR_INT)
                     .build());
 
+    /** 诅咒发育庇护期起点（游戏刻），对应旧 NBT 的 curse_grace_start；存在即表示已开始计时 */
+    public static final Supplier<DataComponentType<Long>> CORE_GRACE_START =
+            DATA_COMPONENTS.register("core_grace_start", () -> DataComponentType.<Long>builder()
+                    .persistent(Codec.LONG)
+                    .networkSynchronized(ByteBufCodecs.VAR_LONG)
+                    .build());
+
     /** 是否已进化为神格，对应旧 NBT 的 is_god_core */
     public static final Supplier<DataComponentType<Boolean>> IS_GOD_CORE =
             DATA_COMPONENTS.register("is_god_core", () -> DataComponentType.<Boolean>builder()

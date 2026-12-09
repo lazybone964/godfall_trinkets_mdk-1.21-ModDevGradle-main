@@ -43,8 +43,8 @@ public class CurioRegenBuffEvent {
                 player.setData(ModAttachments.GIVEN_CORE_REGEN, true);
             }
         } else if (given) {
-            // 卸下：清标记，并移除「当前配置等级」的再生（避免误删别的来源的再生）
-            player.setData(ModAttachments.GIVEN_CORE_REGEN, false);
+            // 卸下：只移除「当前配置等级」的再生（避免误删别的来源的再生）；
+            // 保留“已发放”标记，避免反复摘戴刷满时长
             MobEffectInstance current = player.getEffect(MobEffects.REGENERATION);
             if (current != null && current.getAmplifier() == regenAmp) {
                 player.removeEffect(MobEffects.REGENERATION);

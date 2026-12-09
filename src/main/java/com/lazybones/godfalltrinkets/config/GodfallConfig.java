@@ -23,6 +23,9 @@ public final class GodfallConfig {
     public static final ModConfigSpec.IntValue SHIELD_MAX_BASE;
     public static final ModConfigSpec.IntValue SHIELD_COOLDOWN_TICK;
     public static final ModConfigSpec.IntValue REVERSE_CURSE_TIER;
+    public static final ModConfigSpec.IntValue CURSE_ZERO_TIER;
+    public static final ModConfigSpec.IntValue CURSE_GRACE_SECONDS;
+    public static final ModConfigSpec.DoubleValue CURSE_HEALTH_PERCENT;
     public static final ModConfigSpec.BooleanValue AUTO_GOD_UPGRADE_STONE;
     public static final ModConfigSpec.DoubleValue GOD_CORE_SHARD_POWER_MOD;
     public static final ModConfigSpec.DoubleValue GOD_CORE_ALL_ATTR_ADD;
@@ -153,6 +156,12 @@ public final class GodfallConfig {
                 .defineInRange("shield_cooldown_tick", 25, 1, 12000);
         REVERSE_CURSE_TIER = b.comment("多少阶反转诅咒（原版9阶，可改为7/10阶）")
                 .defineInRange("reverse_curse_tier", 9, 0, 10);
+        CURSE_ZERO_TIER = b.comment("诅咒强度随境界线性衰减，到达该境界时诅咒完全归零（例如1阶100%→8阶0%），必须小于反转境界")
+                .defineInRange("curse_zero_tier", 8, 1, 10);
+        CURSE_GRACE_SECONDS = b.comment("佩戴破厄之核后，第一诅咒「生命枯竭」延迟多少秒才开始生效，用于给玩家发育期（0=立刻生效）")
+                .defineInRange("curse_grace_seconds", 3600, 0, 864000);
+        CURSE_HEALTH_PERCENT = b.comment("身躯羸弱诅咒：减少最大生命值的百分比（0.20=20%，20点生命即-4）")
+                .defineInRange("curse_health_percent", 0.20, 0.0, 1.0);
         AUTO_GOD_UPGRADE_STONE = b.comment("集齐13碎片是否自动发放进化石")
                 .define("auto_god_upgrade_stone", true);
         GOD_CORE_SHARD_POWER_MOD = b.comment("神核加持下所有神位碎片效果倍率")

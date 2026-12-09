@@ -214,6 +214,8 @@ public class GodShardEffectEvents {
             LivingEntity target = event.getEntity();
             float dmg = event.getAmount();
 
+            boolean hasThunder = hasShard(player, ModItems.SHARD_THUNDER);
+
             if (hasShard(player, ModItems.SHARD_STRENGTH)) {
                 dmg *= 1.5F * (float) getGodCoreBonus(player);
             }
@@ -225,9 +227,14 @@ public class GodShardEffectEvents {
                 target.igniteForSeconds(5);
             }
 
+            // 御雷：雷雨天自身造成的伤害 +40%
+            if (hasThunder && player.level().isThundering()) {
+                dmg *= 1.4F * (float) getGodCoreBonus(player);
+            }
+
             // 落雷只在服务端召唤
             if (!player.level().isClientSide()
-                    && hasShard(player, ModItems.SHARD_THUNDER)
+                    && hasThunder
                     && player.getRandom().nextFloat() <= GodfallConfig.SHARD_THUNDER_LIGHTNING_CHANCE.get().floatValue()) {
                 LightningBolt bolt = new LightningBolt(EntityType.LIGHTNING_BOLT, player.level());
                 bolt.setPos(target.getX(), target.getY(), target.getZ());
@@ -297,11 +304,8 @@ public class GodShardEffectEvents {
         }
         if (event.getSource().is(DamageTypes.LIGHTNING_BOLT)) {
             event.setCanceled(true);
-            return;
         }
-        if (player.level().isThundering()) {
-            event.setAmount(event.getAmount() * 1.4F * (float) getGodCoreBonus(player));
-        }
+        // 雨天增伤已移到攻击侧（onPlayerHurt），这里只保留雷击免疫
     }
 
     @SubscribeEvent

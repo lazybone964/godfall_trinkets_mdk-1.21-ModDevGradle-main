@@ -26,6 +26,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import top.theillusivec4.curios.api.CuriosApi;
 import top.theillusivec4.curios.api.SlotContext;
@@ -52,6 +53,7 @@ public class BrokenCoreItem extends Item implements ICurioItem {
     private static final String MOD_ID = "godfall_trinkets";
     private static final ResourceLocation DAMAGE_ID = id("broken_core_attack");
     private static final ResourceLocation HEALTH_ID = id("broken_core_health");
+    private static final ResourceLocation HEALTH_BLESS_ID = id("broken_core_health_blessing");
     private static final ResourceLocation ARMOR_ID = id("broken_core_armor");
     private static final ResourceLocation SPEED_ID = id("broken_core_speed");
     private static final ResourceLocation ATK_SPEED_ID = id("broken_core_attack_speed");
@@ -86,9 +88,11 @@ public class BrokenCoreItem extends Item implements ICurioItem {
     public static final float[] CALAMITY_CAP = {0.08f, 0.15f, 0.25f, 0.35f, 0.48f, 0.60f, 0.75f, 0.90f, 1.10f, 1.30f};
 
     private static final double CURSE_DAMAGE = -0.3;
-    private static final double CURSE_HEALTH = -4.0;
     private static final double CURSE_DEEP_WOUND = 0.2;
     private static final double CURSE_SCARRED = 0.3;
+
+    /** 诅咒伤害标记：让 onIncomingDamage 识别并跳过护盾/闪避/重创处理，避免诅咒持续吃掉护盾 */
+    public static final String KEY_CURSE_DMG = "godfall_curse_damage";
 
     public BrokenCoreItem(Properties properties) {
         super(properties);
@@ -123,6 +127,33 @@ public class BrokenCoreItem extends Item implements ICurioItem {
         return CURIO_ID;
     }
 
+    // ==================== 诅咒强度 ====================
+
+    /**
+     * 诅咒强度系数。
+     * <p>1 阶为完整诅咒（1.0），随境界线性递减，到 {@link GodfallConfig#CURSE_ZERO_TIER} 时归零，
+     * 越过 {@link GodfallConfig#REVERSE_CURSE_TIER} 后返回 -1 表示已反转。</p>
+     *
+     * @return 0.0~1.0 表示诅咒剩余强度；-1 表示反转境界
+     */
+    public static float getCurseFactor(int tier) {
+        if (tier >= GodfallConfig.REVERSE_CURSE_TIER.get()) {
+            return -1f;
+        }
+        // 容错：归零境界不低于反转境界时，压到反转前一阶，避免曲线倒挂
+        int zero = Math.min(GodfallConfig.CURSE_ZERO_TIER.get(), GodfallConfig.REVERSE_CURSE_TIER.get());
+        if (zero <= 1) {
+            return 1f;
+        }
+        float f = (zero - tier) / (float) (zero - 1);
+        return Math.max(0f, Math.min(1f, f));
+    }
+
+    /** 该境界下是否还承受任何诅咒 */
+    public static boolean hasActiveCurse(int tier) {
+        return getCurseFactor(tier) > 0f;
+    }
+
     // ==================== 属性 ====================
 
     @Override
@@ -131,9 +162,10 @@ public class BrokenCoreItem extends Item implements ICurioItem {
         Multimap<Holder<Attribute>, AttributeModifier> map = LinkedHashMultimap.create();
         int tier = getTier(stack);
         boolean rev = tier >= GodfallConfig.REVERSE_CURSE_TIER.get();
+        float factor = getCurseFactor(tier);
         float b = ALL_ATTRIBUTE_BONUS[tier];
 
-        double curseAtk = rev ? +0.30 : -0.30;
+        double curseAtk = rev ? +0.30 : CURSE_DAMAGE * factor;
         map.put(Attributes.ATTACK_DAMAGE, new AttributeModifier(DAMAGE_ID, curseAtk,
                 AttributeModifier.Operation.ADD_MULTIPLIED_BASE));
         map.put(Attributes.ARMOR, new AttributeModifier(ARMOR_ID, b,
@@ -149,10 +181,19 @@ public class BrokenCoreItem extends Item implements ICurioItem {
         map.put(Attributes.LUCK, new AttributeModifier(LUCK_ID, b,
                 AttributeModifier.Operation.ADD_MULTIPLIED_BASE));
 
-        double curseHp = rev ? +4.0 : CURSE_HEALTH;
-        double hp = curseHp + 0.5 * tier;
-        map.put(Attributes.MAX_HEALTH, new AttributeModifier(HEALTH_ID, hp,
+        // 祝福：随境界线性成长（+0.5/阶），保持原有曲线
+        map.put(Attributes.MAX_HEALTH, new AttributeModifier(HEALTH_BLESS_ID, 0.5 * tier,
                 AttributeModifier.Operation.ADD_VALUE));
+
+        // 诅咒：按最大生命百分比扣（1阶 -20%，随境界线性衰减到 0）；反转后转为 +4 固定值
+        if (rev) {
+            map.put(Attributes.MAX_HEALTH, new AttributeModifier(HEALTH_ID, 4.0,
+                    AttributeModifier.Operation.ADD_VALUE));
+        } else if (factor > 0f) {
+            map.put(Attributes.MAX_HEALTH, new AttributeModifier(HEALTH_ID,
+                    -GodfallConfig.CURSE_HEALTH_PERCENT.get() * factor,
+                    AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        }
 
         return map;
     }
@@ -170,12 +211,21 @@ public class BrokenCoreItem extends Item implements ICurioItem {
 
         int tier = getTier(stack);
         boolean rev = tier >= GodfallConfig.REVERSE_CURSE_TIER.get();
+        float factor = getCurseFactor(tier);
 
         if (GodfallConfig.ENABLE_CURSE_SYSTEM.get() && player.tickCount % 20 == 0) {
             if (rev) {
                 player.heal(0.6f);
-            } else if (!CurseTransferState.isAbsorbing(player, "agony")) {
-                player.hurt(player.damageSources().magic(), 0.5f);
+            } else if (factor > 0f
+                    && !CurseTransferState.isAbsorbing(player, "agony")
+                    && isGraceOver(stack, player)) {
+                // 打标记后再造成伤害，让 onIncomingDamage 跳过护盾/闪避/重创的二次处理
+                player.getPersistentData().putBoolean(KEY_CURSE_DMG, true);
+                try {
+                    player.hurt(player.damageSources().magic(), 0.5f * factor);
+                } finally {
+                    player.getPersistentData().remove(KEY_CURSE_DMG);
+                }
             }
         }
 
@@ -183,6 +233,25 @@ public class BrokenCoreItem extends Item implements ICurioItem {
             applyAbyssVision(player, tier);
         }
         tickShield(stack, tier);
+    }
+
+    /**
+     * 判断诅咒宽限期是否已结束。
+     * <p>首次调用时把当前游戏时间写进物品组件作为起点；起点随物品保存，
+     * 摘下后重新佩戴不会重置，防止反复摘戴刷发育时间。</p>
+     */
+    private static boolean isGraceOver(ItemStack stack, Player player) {
+        int graceSeconds = GodfallConfig.CURSE_GRACE_SECONDS.get();
+        if (graceSeconds <= 0) {
+            return true;
+        }
+        long now = player.level().getGameTime();
+        if (!stack.has(ModDataComponents.CORE_GRACE_START.get())) {
+            stack.set(ModDataComponents.CORE_GRACE_START.get(), now);
+            return false;
+        }
+        long start = stack.getOrDefault(ModDataComponents.CORE_GRACE_START.get(), now);
+        return now - start >= graceSeconds * 20L;
     }
 
     private void tickShield(ItemStack stack, int tier) {
@@ -244,13 +313,19 @@ public class BrokenCoreItem extends Item implements ICurioItem {
     // ==================== 诅咒相关静态工具 ====================
 
     public static double getDeepWoundMultiplier(int tier) {
-        boolean rev = tier >= GodfallConfig.REVERSE_CURSE_TIER.get();
-        return rev ? 1.0 - CURSE_DEEP_WOUND : 1.0 + CURSE_DEEP_WOUND;
+        float f = getCurseFactor(tier);
+        if (f < 0) {
+            return 1.0 - CURSE_DEEP_WOUND;
+        }
+        return 1.0 + CURSE_DEEP_WOUND * f;
     }
 
     public static double getScarredRatio(int tier) {
-        boolean rev = tier >= GodfallConfig.REVERSE_CURSE_TIER.get();
-        return rev ? 0 : CURSE_SCARRED;
+        float f = getCurseFactor(tier);
+        if (f < 0) {
+            return 0;
+        }
+        return CURSE_SCARRED * f;
     }
 
     public static boolean isReverse(int tier) {
@@ -349,7 +424,7 @@ public class BrokenCoreItem extends Item implements ICurioItem {
             tooltip.add(Component.empty());
             tooltip.add(Component.translatable("tooltip.godfall_trinkets.curses_header")
                     .withStyle(rev ? ChatFormatting.GREEN : ChatFormatting.DARK_RED));
-            addCurseLines(tooltip, rev);
+            addCurseLines(tooltip, rev, tier, context.level(), stack);
             tooltip.add(Component.empty());
             tooltip.add(Component.translatable("tooltip.godfall_trinkets.blessings_header")
                     .withStyle(ChatFormatting.DARK_PURPLE));
@@ -365,7 +440,27 @@ public class BrokenCoreItem extends Item implements ICurioItem {
         }
     }
 
-    private void addCurseLines(List<Component> tooltip, boolean rev) {
+    private void addCurseLines(List<Component> tooltip, boolean rev, int tier,
+                               Level level, ItemStack stack) {
+        float f = getCurseFactor(tier);
+        if (!rev) {
+            tooltip.add(Component.translatable("tooltip.godfall_trinkets.curse_strength",
+                            Math.round(f * 100))
+                    .withStyle(f <= 0f ? ChatFormatting.GREEN : ChatFormatting.GRAY));
+
+            // 发育庇护期剩余时间
+            int graceSeconds = GodfallConfig.CURSE_GRACE_SECONDS.get();
+            if (graceSeconds > 0 && level != null
+                    && stack.has(ModDataComponents.CORE_GRACE_START.get())) {
+                long start = stack.getOrDefault(ModDataComponents.CORE_GRACE_START.get(), 0L);
+                long remainTicks = graceSeconds * 20L - (level.getGameTime() - start);
+                if (remainTicks > 0) {
+                    long remainMin = (remainTicks / 20 + 59) / 60;
+                    tooltip.add(Component.translatable("tooltip.godfall_trinkets.curse_grace", remainMin)
+                            .withStyle(ChatFormatting.AQUA));
+                }
+            }
+        }
         String prefix = "tooltip.godfall_trinkets.curse.";
         String suffix = rev ? "_reversed" : "";
         for (int i = 1; i <= 8; i++) {

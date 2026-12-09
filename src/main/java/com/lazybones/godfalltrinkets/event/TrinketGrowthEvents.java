@@ -96,14 +96,15 @@ public final class TrinketGrowthEvents {
     }
 
     private static void applyHungerCurse(Player player, CoreInfo core) {
-        if (core.tier() >= 9) {
+        float factor = BrokenCoreItem.getCurseFactor(core.tier());
+        if (factor <= 0f) {
             return;
         }
         if (CurseTransferTrinketItem.isAbsorbingCurse(player, "hunger_curse")) {
             return;
         }
         if (player.tickCount % 20 == 0) {
-            player.causeFoodExhaustion(0.2f);
+            player.causeFoodExhaustion(0.2f * factor);
             if (player.getFoodData().getFoodLevel() <= 0) {
                 player.giveExperiencePoints(-1);
             }
@@ -120,9 +121,14 @@ public final class TrinketGrowthEvents {
         if (player.tickCount % 20 != 0) {
             return;
         }
-        boolean rev = core.tier() >= 9;
         Set<Holder<MobEffect>> processed = PLAYER_PROCESSED_EFFECTS
                 .computeIfAbsent(player.getUUID(), k -> new HashSet<>());
+
+        float curseFactor = BrokenCoreItem.getCurseFactor(core.tier());
+        if (curseFactor == 0f) {
+            return;                 // 诅咒已完全消散，无需处理
+        }
+        boolean rev = curseFactor < 0f;
 
         List<MobEffectInstance> effects = new ArrayList<>(player.getActiveEffects());
         for (MobEffectInstance inst : effects) {
@@ -134,7 +140,9 @@ public final class TrinketGrowthEvents {
             if (orig <= 20) {
                 continue;
             }
-            int newDuration = rev ? Math.max(20, orig / 2) : Math.min(orig * 2, 24000);
+            int newDuration = rev
+                    ? Math.max(20, orig / 2)
+                    : Math.min((int) (orig * (1f + curseFactor)), 24000);
             if (newDuration == orig) {
                 continue;
             }
@@ -163,6 +171,12 @@ public final class TrinketGrowthEvents {
         }
         LivingEntity victim = event.getEntity();
         DamageSource source = event.getSource();
+
+        // 破厄之核自身诅咒（生命枯竭）造成的伤害：不再走护盾/闪避/重创，避免诅咒持续吃掉护盾
+        if (victim instanceof Player curseVictim
+                && curseVictim.getPersistentData().getBoolean(BrokenCoreItem.KEY_CURSE_DMG)) {
+            return;
+        }
 
         if (victim instanceof Player player) {
             findCore(player).ifPresent(core -> {
@@ -215,8 +229,12 @@ public final class TrinketGrowthEvents {
         if (CurseTransferTrinketItem.isAbsorbingCurse(player, "scarred")) {
             return damage;
         }
-        if (core.tier() >= 9) {
+        float factor = BrokenCoreItem.getCurseFactor(core.tier());
+        if (factor < 0f) {
             return Math.min(damage, player.getMaxHealth() * 0.3f);
+        }
+        if (factor <= 0f) {
+            return damage;
         }
         return damage + (float) (player.getMaxHealth()
                 * BrokenCoreItem.getScarredRatio(core.tier()));
@@ -343,7 +361,7 @@ public final class TrinketGrowthEvents {
             return;
         }
         findCore(player).ifPresent(core -> {
-            if (core.tier() < 9
+            if (BrokenCoreItem.hasActiveCurse(core.tier())
                     && !CurseTransferTrinketItem.isAbsorbingCurse(player, "sleepless")) {
                 player.displayClientMessage(
                         Component.translatable("message.godfall_trinkets.cant_sleep"), true);

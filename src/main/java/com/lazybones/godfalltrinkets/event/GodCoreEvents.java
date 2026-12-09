@@ -20,12 +20,16 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import top.theillusivec4.curios.api.CuriosApi;
+
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 神格 8 大终局权能。
@@ -270,13 +274,15 @@ public class GodCoreEvents {
             return;
         }
         var stacks = shardSlot.get().getStacks();
-        int count = 0;
+        // 去重统计：按物品类型收集，同一碎片堆叠或重复放置只算 1 种
+        Set<Item> distinctShards = new HashSet<>();
         for (int i = 0; i < stacks.getSlots(); i++) {
-            if (!stacks.getStackInSlot(i).isEmpty()) {
-                count++;
+            ItemStack s = stacks.getStackInSlot(i);
+            if (!s.isEmpty()) {
+                distinctShards.add(s.getItem());
             }
         }
-        if (count < 13) {
+        if (distinctShards.size() < 13) {
             return;
         }
 
